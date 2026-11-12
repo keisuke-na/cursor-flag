@@ -18,8 +18,8 @@ CursorFlag is a Chrome Manifest V3 extension that renders a floating label next 
 
 ### Scripts
 
-- **Popup** (`src/popup/main.ts`) — Extension popup UI. Manages CRUD for rules and import/export as JSON. Auto-fills domain from the active tab. Persists rules to Chrome sync storage.
-- **Content script** (`src/content/main.ts`) — Injected into pages. Matches hostname against stored rules, creates and animates the cursor-following label, and tracks error counts.
+- **Popup** (`src/popup/main.ts`) — Extension popup UI. Manages CRUD for rules and import/export as JSON. Auto-fills a match pattern from the active tab and highlights the rule matching it. Persists rules to Chrome sync storage.
+- **Content script** (`src/content/main.ts`) — Injected into pages. Matches the URL against each rule's Chrome match pattern (`src/match.ts`). Rules with `pageText` additionally require the page's `innerText` to match that regex; a debounced `MutationObserver` re-checks until a match is found, then disconnects. Text rules take priority over plain rules, which are shown as a fallback. Creates and animates the cursor-following label and tracks error counts.
 - **Hook script** (`src/content/hook.ts`) — Injected into the page's main world. Intercepts `console.error`, unhandled exceptions, `fetch`, and `XMLHttpRequest` to count JS and network errors (HTTP ≥ 400), then forwards counts to the content script via `postMessage`.
 
 ### Data model
@@ -27,10 +27,12 @@ CursorFlag is a Chrome Manifest V3 extension that renders a floating label next 
 Rules are stored in Chrome sync storage as an array. Each rule has:
 
 ```ts
-{ domain: string; text: string; blink: boolean; heartbeat: boolean; errorCounter: boolean }
+{ pattern: string; text: string; pageText?: string; color?: string; blink: boolean; heartbeat: boolean; errorCounter: boolean }
 ```
 
-Color is derived from the label text via a hash-based hue value (no user-set color).
+- `pattern` — Chrome match pattern (e.g. `https://*.example.com/*`).
+- `pageText` — optional regex tested against the page text, for environments sharing the same URL (e.g. AWS console accounts).
+- `color` — optional; when omitted, color is derived from the label text via a hash-based hue value.
 
 ### Build
 
