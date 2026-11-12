@@ -5,5 +5,6 @@ export interface Rule {
   color?: string
   blink: boolean
   heartbeat: boolean
+  trail?: boolean
   errorCounter: boolean
 }

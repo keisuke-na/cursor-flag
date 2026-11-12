@@ -75,6 +75,7 @@ function createRuleRow(rule: Rule): RuleRow {
 
   const blink = createCheckbox('Blink', rule.blink)
   const heartbeat = createCheckbox('Heartbeat', rule.heartbeat)
+  const trail = createCheckbox('Trail', rule.trail ?? false)
   const errorCounter = createCheckbox('ERR', rule.errorCounter)
 
   const deleteBtn = document.createElement('button')
@@ -101,7 +102,7 @@ function createRuleRow(rule: Rule): RuleRow {
 
   const main = document.createElement('div')
   main.className = 'rule-main'
-  main.append(patternInput, textInput, colorInput, auto.label, blink.label, heartbeat.label, errorCounter.label, deleteBtn)
+  main.append(patternInput, textInput, colorInput, auto.label, blink.label, heartbeat.label, trail.label, errorCounter.label, deleteBtn)
 
   const sub = document.createElement('div')
   sub.className = 'rule-sub'
@@ -119,6 +120,7 @@ function createRuleRow(rule: Rule): RuleRow {
       color: auto.input.checked ? undefined : colorInput.value,
       blink: blink.input.checked,
       heartbeat: heartbeat.input.checked,
+      trail: trail.input.checked,
       errorCounter: errorCounter.input.checked,
     }),
   })
