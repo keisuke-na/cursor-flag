@@ -109,23 +109,78 @@ function onMouseMove(e: MouseEvent) {
   label.style.top = '0'
 }
 
+const PAGE_TEXT_DEBOUNCE_MS = 500
+let observer: MutationObserver | null = null
+let debounceTimer: number | undefined
+
+function toRegex(source: string): RegExp | null {
+  try {
+    return new RegExp(source)
+  } catch {
+    return null
+  }
+}
+
+function showLabel(rule: Rule) {
+  removeLabel()
+  label = createLabel(rule)
+  document.addEventListener('mousemove', onMouseMove)
+}
+
+function removeLabel() {
+  if (label) {
+    label.remove()
+    label = null
+    errorCounterEl = null
+    document.removeEventListener('mousemove', onMouseMove)
+  }
+}
+
+function stopObserving() {
+  observer?.disconnect()
+  observer = null
+  clearTimeout(debounceTimer)
+}
+
+function watchPageText(textRules: { rule: Rule; re: RegExp }[]) {
+  const tryMatch = (): boolean => {
+    const pageText = document.body?.innerText ?? ''
+    const hit = textRules.find(({ re }) => re.test(pageText))
+    if (!hit) return false
+    stopObserving()
+    showLabel(hit.rule)
+    return true
+  }
+
+  if (tryMatch()) return true
+
+  observer = new MutationObserver(() => {
+    clearTimeout(debounceTimer)
+    debounceTimer = window.setTimeout(tryMatch, PAGE_TEXT_DEBOUNCE_MS)
+  })
+  observer.observe(document.documentElement, { childList: true, subtree: true, characterData: true })
+  return false
+}
+
 function init() {
   chrome.storage.sync.get('rules', (result: { rules?: Rule[] }) => {
-    const rules = result.rules ?? []
-    const matched = rules.find((r) => matchesUrl(r.pattern, location.href))
-    if (!matched) return
+    const candidates = (result.rules ?? []).filter((r) => matchesUrl(r.pattern, location.href))
+    if (!candidates.length) return
 
-    label = createLabel(matched)
-    document.addEventListener('mousemove', onMouseMove)
+    const textRules = candidates
+      .filter((r) => r.pageText)
+      .map((rule) => ({ rule, re: toRegex(rule.pageText!) }))
+      .filter((x): x is { rule: Rule; re: RegExp } => x.re !== null)
+    const plainRule = candidates.find((r) => !r.pageText)
+
+    if (textRules.length && watchPageText(textRules)) return
+    if (plainRule) showLabel(plainRule)
   })
 }
 
 chrome.storage.onChanged.addListener(() => {
-  if (label) {
-    label.remove()
-    label = null
-    document.removeEventListener('mousemove', onMouseMove)
-  }
+  stopObserving()
+  removeLabel()
   if (style) {
     style.remove()
     style = null
