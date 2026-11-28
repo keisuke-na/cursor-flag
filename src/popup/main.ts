@@ -23,6 +23,20 @@ function validatePatternInput(input: HTMLInputElement) {
   input.style.borderColor = ok ? '' : '#f44336'
 }
 
+function isValidRegex(source: string): boolean {
+  try {
+    new RegExp(source)
+    return true
+  } catch {
+    return false
+  }
+}
+
+function validatePageTextInput(input: HTMLInputElement) {
+  const ok = input.value.trim() === '' || isValidRegex(input.value.trim())
+  input.style.borderColor = ok ? '' : '#f44336'
+}
+
 function createCheckbox(labelText: string, checked: boolean): { input: HTMLInputElement; label: HTMLLabelElement } {
   const input = document.createElement('input')
   input.type = 'checkbox'
@@ -61,6 +75,7 @@ function createRuleRow(rule: Rule): RuleRow {
 
   const blink = createCheckbox('Blink', rule.blink)
   const heartbeat = createCheckbox('Heartbeat', rule.heartbeat)
+  const trail = createCheckbox('Trail', rule.trail ?? false)
   const errorCounter = createCheckbox('ERR', rule.errorCounter)
 
   const deleteBtn = document.createElement('button')
@@ -76,15 +91,36 @@ function createRuleRow(rule: Rule): RuleRow {
   })
   textInput.addEventListener('input', save)
 
-  div.append(patternInput, textInput, colorInput, auto.label, blink.label, heartbeat.label, errorCounter.label, deleteBtn)
+  const pageTextInput = document.createElement('input')
+  pageTextInput.placeholder = '(optional) Regex for text on page, e.g. 1111-2222-3333'
+  pageTextInput.value = rule.pageText ?? ''
+  validatePageTextInput(pageTextInput)
+  pageTextInput.addEventListener('input', () => {
+    validatePageTextInput(pageTextInput)
+    save()
+  })
+
+  const main = document.createElement('div')
+  main.className = 'rule-main'
+  main.append(patternInput, textInput, colorInput, auto.label, blink.label, heartbeat.label, trail.label, errorCounter.label, deleteBtn)
+
+  const sub = document.createElement('div')
+  sub.className = 'rule-sub'
+  const caption = document.createElement('span')
+  caption.textContent = '└ Page contains'
+  sub.append(caption, pageTextInput)
+
+  div.append(main, sub)
 
   Object.defineProperty(div, 'ruleValue', {
     get: (): Rule => ({
       pattern: patternInput.value.trim(),
       text: textInput.value.trim(),
+      pageText: pageTextInput.value.trim() || undefined,
       color: auto.input.checked ? undefined : colorInput.value,
       blink: blink.input.checked,
       heartbeat: heartbeat.input.checked,
+      trail: trail.input.checked,
       errorCounter: errorCounter.input.checked,
     }),
   })
@@ -96,7 +132,13 @@ function save() {
   const rows = Array.from(rulesContainer.querySelectorAll('.rule')) as RuleRow[]
   const rules = rows
     .map((r) => r.ruleValue)
-    .filter((r) => r.pattern && r.text && matchPatternToRegex(r.pattern) !== null)
+    .filter(
+      (r) =>
+        r.pattern &&
+        r.text &&
+        matchPatternToRegex(r.pattern) !== null &&
+        (r.pageText === undefined || isValidRegex(r.pageText)),
+    )
 
   chrome.storage.sync.set({ rules })
 }

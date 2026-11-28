@@ -101,31 +101,144 @@ function createLabel(rule: Rule) {
   return wrapper
 }
 
+const LABEL_OFFSET = 28
+const TRAIL_COUNT = 5
+const TRAIL_SPACING_FRAMES = 5
+let trailEls: HTMLDivElement[] = []
+let trailHistory: { x: number; y: number }[] = []
+let trailFrame = 0
+const mouse = { x: 0, y: 0 }
+
+function createTrail(rule: Rule) {
+  if (!label) return
+  for (let i = 0; i < TRAIL_COUNT; i++) {
+    const ghost = label.cloneNode(true) as HTMLDivElement
+    // Keep the counter's height so the ghost aligns with the label, but hide its stale counts.
+    if (rule.errorCounter) (ghost.firstElementChild as HTMLElement).style.visibility = 'hidden'
+    Object.assign(ghost.style, {
+      display: 'none',
+      left: '0',
+      top: '0',
+      zIndex: '2147483646',
+      opacity: String(0.4 * (1 - i / TRAIL_COUNT)),
+    })
+    document.documentElement.appendChild(ghost)
+    trailEls.push(ghost)
+  }
+}
+
+function removeTrail() {
+  cancelAnimationFrame(trailFrame)
+  trailFrame = 0
+  trailEls.forEach((el) => el.remove())
+  trailEls = []
+  trailHistory = []
+}
+
+function stepTrail() {
+  trailHistory.unshift({ ...mouse })
+  const maxLength = TRAIL_COUNT * TRAIL_SPACING_FRAMES + 1
+  if (trailHistory.length > maxLength) trailHistory.length = maxLength
+
+  const settled =
+    trailHistory.length === maxLength && trailHistory.every((p) => p.x === mouse.x && p.y === mouse.y)
+  trailEls.forEach((el, i) => {
+    if (settled) {
+      el.style.display = 'none'
+      return
+    }
+    const p = trailHistory[Math.min((i + 1) * TRAIL_SPACING_FRAMES, trailHistory.length - 1)]
+    el.style.display = 'block'
+    el.style.transform = `translate(${p.x + LABEL_OFFSET}px, ${p.y + LABEL_OFFSET}px)`
+  })
+  trailFrame = settled ? 0 : requestAnimationFrame(stepTrail)
+}
+
 function onMouseMove(e: MouseEvent) {
   if (!label) return
+  mouse.x = e.clientX
+  mouse.y = e.clientY
   label.style.display = 'block'
-  label.style.transform = `translate(${e.clientX + 28}px, ${e.clientY + 28}px)`
+  label.style.transform = `translate(${e.clientX + LABEL_OFFSET}px, ${e.clientY + LABEL_OFFSET}px)`
   label.style.left = '0'
   label.style.top = '0'
+  if (trailEls.length && !trailFrame) trailFrame = requestAnimationFrame(stepTrail)
+}
+
+const PAGE_TEXT_DEBOUNCE_MS = 500
+let observer: MutationObserver | null = null
+let debounceTimer: number | undefined
+
+function toRegex(source: string): RegExp | null {
+  try {
+    return new RegExp(source)
+  } catch {
+    return null
+  }
+}
+
+function showLabel(rule: Rule) {
+  removeLabel()
+  label = createLabel(rule)
+  if (rule.trail) createTrail(rule)
+  document.addEventListener('mousemove', onMouseMove)
+}
+
+function removeLabel() {
+  removeTrail()
+  if (label) {
+    label.remove()
+    label = null
+    errorCounterEl = null
+    document.removeEventListener('mousemove', onMouseMove)
+  }
+}
+
+function stopObserving() {
+  observer?.disconnect()
+  observer = null
+  clearTimeout(debounceTimer)
+}
+
+function watchPageText(textRules: { rule: Rule; re: RegExp }[]) {
+  const tryMatch = (): boolean => {
+    const pageText = document.body?.innerText ?? ''
+    const hit = textRules.find(({ re }) => re.test(pageText))
+    if (!hit) return false
+    stopObserving()
+    showLabel(hit.rule)
+    return true
+  }
+
+  if (tryMatch()) return true
+
+  observer = new MutationObserver(() => {
+    clearTimeout(debounceTimer)
+    debounceTimer = window.setTimeout(tryMatch, PAGE_TEXT_DEBOUNCE_MS)
+  })
+  observer.observe(document.documentElement, { childList: true, subtree: true, characterData: true })
+  return false
 }
 
 function init() {
   chrome.storage.sync.get('rules', (result: { rules?: Rule[] }) => {
-    const rules = result.rules ?? []
-    const matched = rules.find((r) => matchesUrl(r.pattern, location.href))
-    if (!matched) return
+    const candidates = (result.rules ?? []).filter((r) => matchesUrl(r.pattern, location.href))
+    if (!candidates.length) return
 
-    label = createLabel(matched)
-    document.addEventListener('mousemove', onMouseMove)
+    const textRules = candidates
+      .filter((r) => r.pageText)
+      .map((rule) => ({ rule, re: toRegex(rule.pageText!) }))
+      .filter((x): x is { rule: Rule; re: RegExp } => x.re !== null)
+    const plainRule = candidates.find((r) => !r.pageText)
+
+    if (textRules.length && watchPageText(textRules)) return
+    if (plainRule) showLabel(plainRule)
   })
 }
 
 chrome.storage.onChanged.addListener(() => {
-  if (label) {
-    label.remove()
-    label = null
-    document.removeEventListener('mousemove', onMouseMove)
-  }
+  stopObserving()
+  removeLabel()
   if (style) {
     style.remove()
     style = null
