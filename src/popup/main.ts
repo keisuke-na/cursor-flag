@@ -1,12 +1,30 @@
 import type { Rule } from '@/types'
+import { resolveColors, toHsl } from '@/color'
 import { matchPatternToRegex, matchesUrl } from '@/match'
 
-type RuleRow = HTMLDivElement & { ruleValue: Rule }
+const searchInput = document.querySelector<HTMLInputElement>('#search')!
+const rulesContainer = document.querySelector<HTMLDivElement>('#rules')!
+const addButton = document.querySelector<HTMLButtonElement>('#add')!
+const exportButton = document.querySelector<HTMLButtonElement>('#export')!
+const importButton = document.querySelector<HTMLButtonElement>('#import')!
 
-const rulesContainer = document.querySelector('#rules')!
-const addButton = document.querySelector('#add')!
-const exportButton = document.querySelector('#export')!
-const importButton = document.querySelector('#import')!
+const emptyState = document.querySelector<HTMLDivElement>('#empty-state')!
+const editorForm = document.querySelector<HTMLDivElement>('#editor-form')!
+const patternInput = document.querySelector<HTMLInputElement>('#field-pattern')!
+const textInput = document.querySelector<HTMLInputElement>('#field-text')!
+const pageTextInput = document.querySelector<HTMLInputElement>('#field-page-text')!
+const autoInput = document.querySelector<HTMLInputElement>('#field-auto')!
+const autoSwatch = document.querySelector<HTMLSpanElement>('#auto-swatch')!
+const colorInput = document.querySelector<HTMLInputElement>('#field-color')!
+const blinkInput = document.querySelector<HTMLInputElement>('#field-blink')!
+const heartbeatInput = document.querySelector<HTMLInputElement>('#field-heartbeat')!
+const trailInput = document.querySelector<HTMLInputElement>('#field-trail')!
+const errorCounterInput = document.querySelector<HTMLInputElement>('#field-error-counter')!
+const deleteButton = document.querySelector<HTMLButtonElement>('#delete-rule')!
+
+let rules: Rule[] = []
+let selectedIndex: number | null = null
+let activeTabUrl: string | undefined
 
 function suggestPatternFromUrl(url: string | undefined): string {
   if (!url) return ''
@@ -18,11 +36,6 @@ function suggestPatternFromUrl(url: string | undefined): string {
   }
 }
 
-function validatePatternInput(input: HTMLInputElement) {
-  const ok = input.value.trim() === '' || matchPatternToRegex(input.value.trim()) !== null
-  input.style.borderColor = ok ? '' : '#f44336'
-}
-
 function isValidRegex(source: string): boolean {
   try {
     new RegExp(source)
@@ -32,138 +45,186 @@ function isValidRegex(source: string): boolean {
   }
 }
 
-function validatePageTextInput(input: HTMLInputElement) {
-  const ok = input.value.trim() === '' || isValidRegex(input.value.trim())
-  input.style.borderColor = ok ? '' : '#f44336'
+function validateEditorInputs() {
+  const patternVal = patternInput.value.trim()
+  const patternOk = patternVal === '' || matchPatternToRegex(patternVal) !== null
+  patternInput.classList.toggle('field-input--invalid', !patternOk)
+
+  const pageTextVal = pageTextInput.value.trim()
+  const pageTextOk = pageTextVal === '' || isValidRegex(pageTextVal)
+  pageTextInput.classList.toggle('field-input--invalid', !pageTextOk)
 }
 
-function createCheckbox(labelText: string, checked: boolean): { input: HTMLInputElement; label: HTMLLabelElement } {
-  const input = document.createElement('input')
-  input.type = 'checkbox'
-  input.checked = checked
-  input.addEventListener('change', save)
-
-  const label = document.createElement('label')
-  label.textContent = ` ${labelText}`
-  label.prepend(input)
-  return { input, label }
-}
-
-function createRuleRow(rule: Rule): RuleRow {
-  const div = document.createElement('div') as RuleRow
-  div.className = 'rule'
-
-  const patternInput = document.createElement('input')
-  patternInput.placeholder = 'Match pattern (e.g. https://*.example.com/*)'
-  patternInput.value = rule.pattern
-  validatePatternInput(patternInput)
-
-  const textInput = document.createElement('input')
-  textInput.placeholder = 'Label text'
-  textInput.value = rule.text
-
-  const colorInput = document.createElement('input')
-  colorInput.type = 'color'
-  colorInput.value = rule.color ?? '#888888'
-  colorInput.disabled = !rule.color
-  colorInput.addEventListener('input', save)
-
-  const auto = createCheckbox('Auto', !rule.color)
-  auto.input.addEventListener('change', () => {
-    colorInput.disabled = auto.input.checked
-  })
-
-  const blink = createCheckbox('Blink', rule.blink)
-  const heartbeat = createCheckbox('Heartbeat', rule.heartbeat)
-  const trail = createCheckbox('Trail', rule.trail ?? false)
-  const errorCounter = createCheckbox('ERR', rule.errorCounter)
-
-  const deleteBtn = document.createElement('button')
-  deleteBtn.textContent = '✕'
-  deleteBtn.addEventListener('click', () => {
-    div.remove()
-    save()
-  })
-
-  patternInput.addEventListener('input', () => {
-    validatePatternInput(patternInput)
-    save()
-  })
-  textInput.addEventListener('input', save)
-
-  const pageTextInput = document.createElement('input')
-  pageTextInput.placeholder = '(optional) Regex for text on page, e.g. 1111-2222-3333'
-  pageTextInput.value = rule.pageText ?? ''
-  validatePageTextInput(pageTextInput)
-  pageTextInput.addEventListener('input', () => {
-    validatePageTextInput(pageTextInput)
-    save()
-  })
-
-  const main = document.createElement('div')
-  main.className = 'rule-main'
-  main.append(patternInput, textInput, colorInput, auto.label, blink.label, heartbeat.label, trail.label, errorCounter.label, deleteBtn)
-
-  const sub = document.createElement('div')
-  sub.className = 'rule-sub'
-  const caption = document.createElement('span')
-  caption.textContent = '└ Page contains'
-  sub.append(caption, pageTextInput)
-
-  div.append(main, sub)
-
-  Object.defineProperty(div, 'ruleValue', {
-    get: (): Rule => ({
-      pattern: patternInput.value.trim(),
-      text: textInput.value.trim(),
-      pageText: pageTextInput.value.trim() || undefined,
-      color: auto.input.checked ? undefined : colorInput.value,
-      blink: blink.input.checked,
-      heartbeat: heartbeat.input.checked,
-      trail: trail.input.checked,
-      errorCounter: errorCounter.input.checked,
-    }),
-  })
-
-  return div
+function updateAutoSwatch(text: string) {
+  const { bg } = resolveColors({ text })
+  autoSwatch.style.background = toHsl(bg)
 }
 
 function save() {
-  const rows = Array.from(rulesContainer.querySelectorAll('.rule')) as RuleRow[]
-  const rules = rows
-    .map((r) => r.ruleValue)
-    .filter(
-      (r) =>
-        r.pattern &&
-        r.text &&
-        matchPatternToRegex(r.pattern) !== null &&
-        (r.pageText === undefined || isValidRegex(r.pageText)),
-    )
-
-  chrome.storage.sync.set({ rules })
+  const validRules = rules.filter(
+    (r) =>
+      r.pattern &&
+      r.text &&
+      matchPatternToRegex(r.pattern) !== null &&
+      (r.pageText === undefined || isValidRegex(r.pageText)),
+  )
+  chrome.storage.sync.set({ rules: validRules })
 }
 
-function render(rules: Rule[]) {
+function findActiveRuleIndex(): number {
+  if (!activeTabUrl) return -1
+  return rules.findIndex((r) => r.pattern && matchesUrl(r.pattern, activeTabUrl!))
+}
+
+function renderList() {
+  const query = searchInput.value.trim().toLowerCase()
+  const activeIndex = findActiveRuleIndex()
   rulesContainer.innerHTML = ''
-  for (const rule of rules) {
-    rulesContainer.appendChild(createRuleRow(rule))
-  }
+
+  rules.forEach((rule, index) => {
+    if (query) {
+      const hay = `${rule.text} ${rule.pattern} ${rule.pageText ?? ''}`.toLowerCase()
+      if (!hay.includes(query)) return
+    }
+
+    const item = document.createElement('div')
+    item.className = 'rule-item'
+    if (index === selectedIndex) item.classList.add('rule-item--selected')
+
+    const dot = document.createElement('span')
+    dot.className = 'rule-dot'
+    dot.style.background = toHsl(resolveColors(rule).bg)
+
+    const info = document.createElement('div')
+    info.className = 'rule-info'
+
+    const labelRow = document.createElement('div')
+    labelRow.className = 'rule-label-row'
+
+    const labelEl = document.createElement('span')
+    labelEl.className = 'rule-label'
+    labelEl.textContent = rule.text || '(No label)'
+    labelRow.appendChild(labelEl)
+
+    if (index === activeIndex) {
+      const tag = document.createElement('span')
+      tag.className = 'rule-active-tag'
+      tag.textContent = 'Active'
+      labelRow.appendChild(tag)
+    }
+
+    const patternEl = document.createElement('div')
+    patternEl.className = 'rule-pattern'
+    patternEl.textContent = rule.pattern || '(No pattern)'
+
+    info.append(labelRow, patternEl)
+    item.append(dot, info)
+
+    item.addEventListener('click', () => {
+      selectedIndex = index
+      renderList()
+      renderEditor()
+    })
+
+    rulesContainer.appendChild(item)
+  })
 }
 
-async function highlightActiveRule() {
-  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true })
-  if (!tab?.url) return
-  const rows = Array.from(rulesContainer.querySelectorAll('.rule')) as RuleRow[]
-  const activeRow = rows.find((r) => r.ruleValue.pattern && matchesUrl(r.ruleValue.pattern, tab.url!))
-  if (!activeRow) return
-  activeRow.classList.add('rule--active')
-  activeRow.scrollIntoView({ block: 'center' })
+function renderEditor() {
+  if (selectedIndex === null || !rules[selectedIndex]) {
+    emptyState.hidden = false
+    editorForm.hidden = true
+    return
+  }
+
+  emptyState.hidden = true
+  editorForm.hidden = false
+
+  const rule = rules[selectedIndex]
+  patternInput.value = rule.pattern
+  textInput.value = rule.text
+  pageTextInput.value = rule.pageText ?? ''
+  autoInput.checked = !rule.color
+  colorInput.value = rule.color ?? '#888888'
+  colorInput.disabled = !rule.color
+  blinkInput.checked = rule.blink
+  heartbeatInput.checked = rule.heartbeat
+  trailInput.checked = rule.trail ?? false
+  errorCounterInput.checked = rule.errorCounter
+
+  updateAutoSwatch(rule.text)
+  validateEditorInputs()
 }
+
+function updateSelectedRuleFromEditor() {
+  if (selectedIndex === null || !rules[selectedIndex]) return
+
+  rules[selectedIndex] = {
+    pattern: patternInput.value.trim(),
+    text: textInput.value.trim(),
+    pageText: pageTextInput.value.trim() || undefined,
+    color: autoInput.checked ? undefined : colorInput.value,
+    blink: blinkInput.checked,
+    heartbeat: heartbeatInput.checked,
+    trail: trailInput.checked,
+    errorCounter: errorCounterInput.checked,
+  }
+
+  updateAutoSwatch(rules[selectedIndex].text)
+  validateEditorInputs()
+  renderList()
+  save()
+}
+
+searchInput.addEventListener('input', renderList)
+
+patternInput.addEventListener('input', updateSelectedRuleFromEditor)
+textInput.addEventListener('input', updateSelectedRuleFromEditor)
+pageTextInput.addEventListener('input', updateSelectedRuleFromEditor)
+autoInput.addEventListener('change', () => {
+  colorInput.disabled = autoInput.checked
+  updateSelectedRuleFromEditor()
+})
+colorInput.addEventListener('input', updateSelectedRuleFromEditor)
+blinkInput.addEventListener('change', updateSelectedRuleFromEditor)
+heartbeatInput.addEventListener('change', updateSelectedRuleFromEditor)
+trailInput.addEventListener('change', updateSelectedRuleFromEditor)
+errorCounterInput.addEventListener('change', updateSelectedRuleFromEditor)
+
+deleteButton.addEventListener('click', () => {
+  if (selectedIndex === null) return
+  rules.splice(selectedIndex, 1)
+  if (rules.length === 0) {
+    selectedIndex = null
+  } else if (selectedIndex >= rules.length) {
+    selectedIndex = rules.length - 1
+  }
+  renderList()
+  renderEditor()
+  save()
+})
 
 addButton.addEventListener('click', async () => {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true })
+  activeTabUrl = tab?.url
   const pattern = suggestPatternFromUrl(tab?.url)
-  rulesContainer.appendChild(createRuleRow({ pattern, text: '', blink: false, heartbeat: false, errorCounter: false }))
+  rules.push({
+    pattern,
+    text: '',
+    blink: false,
+    heartbeat: false,
+    trail: false,
+    errorCounter: false,
+  })
+  selectedIndex = rules.length - 1
+  searchInput.value = ''
+  renderList()
+  renderEditor()
+  if (pattern) {
+    textInput.focus()
+  } else {
+    patternInput.focus()
+  }
 })
 
 exportButton.addEventListener('click', () => {
@@ -189,7 +250,12 @@ importButton.addEventListener('click', () => {
       const imported: Rule[] = JSON.parse(reader.result as string)
       chrome.storage.sync.get('rules', (result: { rules?: Rule[] }) => {
         const merged = [...(result.rules ?? []), ...imported]
-        chrome.storage.sync.set({ rules: merged }, () => render(merged))
+        chrome.storage.sync.set({ rules: merged }, () => {
+          rules = merged
+          if (selectedIndex === null && rules.length > 0) selectedIndex = 0
+          renderList()
+          renderEditor()
+        })
       })
     }
     reader.readAsText(file)
@@ -197,8 +263,25 @@ importButton.addEventListener('click', () => {
   input.click()
 })
 
-chrome.storage.sync.get('rules', (result: { rules?: Rule[] }) => {
-  const rules = result.rules ?? []
-  render(rules)
-  highlightActiveRule()
-})
+async function init() {
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true })
+  activeTabUrl = tab?.url
+
+  chrome.storage.sync.get('rules', (result: { rules?: Rule[] }) => {
+    rules = result.rules ?? []
+    const activeIndex = findActiveRuleIndex()
+    if (activeIndex !== -1) {
+      selectedIndex = activeIndex
+    } else if (rules.length > 0) {
+      selectedIndex = 0
+    } else {
+      selectedIndex = null
+    }
+    renderList()
+    renderEditor()
+    const selectedEl = rulesContainer.querySelector('.rule-item--selected')
+    selectedEl?.scrollIntoView({ block: 'nearest' })
+  })
+}
+
+init()
